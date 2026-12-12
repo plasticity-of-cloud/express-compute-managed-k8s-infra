@@ -47,6 +47,12 @@ All options can be customized in two ways:
 | `instanceTypeX86_64` | `m7i.large` | Must support hibernation (spot LTs) |
 | `diskSizeGb` | `20` | Root EBS volume size in GiB |
 | `enableNatGateway` | `false` | Enable if workers need general internet egress |
+| `VpcCidr` | `10.0.0.0/16` | Shared Express Compute cluster VPC CIDR |
+| `NatSubnetCidr` | `10.0.0.0/24` | Shared NAT/public infrastructure subnet CIDR |
+| `TenantPrivateSubnetPoolCidr` | `10.0.16.0/19` | Parent pool for tenant private `/24` subnets |
+| `TenantPublicSubnetPoolCidr` | `10.0.64.0/19` | Parent pool for tenant public `/24` subnets |
+| `TenantSubnetPrefix` | `24` | Prefix allocated to each tenant public/private subnet |
+| `EnableClientVpcPeering` | `false` | Create same-account/same-Region peering to default/team VPC |
 
 ### Overriding at Deploy Time
 
@@ -59,45 +65,48 @@ cdk deploy ExpressComputeManagedK8sInfraStack \
   --require-approval never
 ```
 
-Or using the convenience script (supports `projectName` and `region` only):
+Or use the convenience script. Its seventh argument enables discovery of the same-account default VPC and creation of VPC peering:
 
 ```bash
-./setup-shared-infra.sh us-west-2 my-custom-project
+# region project arm64 x86 disk NAT peering
+./setup-shared-infra.sh us-east-1 express-compute-managed-k8s-infra \
+  c6g.xlarge m7i.large 20 false true
 ```
 
-For additional context overrides with the script, edit `infra/cdk.json` before running.
+The script discovers the default VPC CIDR and main route table, then passes them to CloudFormation. Override cluster VPC and tenant pools through environment variables:
+
+```bash
+VPC_CIDR=10.20.0.0/16 \
+NAT_SUBNET_CIDR=10.20.0.0/24 \
+TENANT_PRIVATE_SUBNET_POOL_CIDR=10.20.16.0/19 \
+TENANT_PUBLIC_SUBNET_POOL_CIDR=10.20.64.0/19 \
+./setup-shared-infra.sh us-east-1 express-compute-managed-k8s-infra
+```
 
 ## Tenant Subnet Allocation
 
 This stack creates the VPC (`10.0.0.0/16`) but only provisions one subnet — the NAT subnet (`10.0.0.0/24` in AZ-a). Tenant provisioners are responsible for creating their own subnets within the VPC.
 
-### CIDR Allocation Map
+### Default CIDR Allocation Map
 
+```text
+10.0.0.0/16 (VPC, configurable)
+│
+├── 10.0.0.0/24   — shared NAT/public infrastructure subnet
+├── 10.0.16.0/19  — configurable tenant private-subnet allocation pool
+├── 10.0.64.0/19  — configurable tenant public-subnet allocation pool
+└── remaining CIDR — available for customer-defined expansion
 ```
-10.0.0.0/16 (VPC)
-│
-├── 10.0.0.0/20   — Reserved for shared infrastructure
-│   ├── 10.0.0.0/24   — NAT subnet (AZ-a, created by this stack)
-│   └── 10.0.1.0/24 … 10.0.15.255 — reserved for future shared use
-│
-├── 10.0.16.0/20  — Tenant private subnets, AZ-a (4,094 IPs)
-├── 10.0.32.0/20  — Tenant private subnets, AZ-b (4,094 IPs)
-├── 10.0.48.0/20  — Tenant private subnets, AZ-c (4,094 IPs)
-│
-├── 10.0.64.0/20  — Tenant public subnets, AZ-a (for ALB/NLB)
-├── 10.0.80.0/20  — Tenant public subnets, AZ-b
-├── 10.0.96.0/20  — Tenant public subnets, AZ-c
-│
-└── 10.0.128.0/17 — Unallocated (future expansion)
-```
+
+The tenant service allocates non-overlapping child subnets from these two published pools. It does not rely on a fixed `10.0.<index>` layout.
 
 ### Guidelines for Tenant Provisioners
 
-1. **Private subnets** (worker nodes): Use `10.0.16.0/20`, `10.0.32.0/20`, `10.0.48.0/20` — one per AZ. Attach to the **private route table** exported by this stack.
-2. **Public subnets** (load balancers): Use `10.0.64.0/20`, `10.0.80.0/20`, `10.0.96.0/20` — one per AZ. Attach to the **public route table**.
-3. **Multi-AZ**: Always create subnets in at least 2 AZs for high availability. Use `Fn::GetAZs` to select AZs dynamically.
-4. **Route table association**: Read the VPC ID from SSM (`/express-compute/infra/network/vpc-id`). Discover route tables via VPC tags or add new SSM parameters if needed.
-5. **Do not use** `10.0.0.0/20` — this range is reserved for shared infrastructure.
+1. Keep the public/private pools inside the configured VPC CIDR and ensure they do not overlap each other or the NAT subnet.
+2. The tenant service discovers existing VPC subnet CIDRs and selects the first free child prefix from each pool.
+3. Associate public child subnets with the managed public route table and private child subnets with the managed private route table.
+4. When client VPC peering is enabled, the managed stack adds return routes to both route tables.
+5. Reserve adequate address capacity for retained k3s API ENIs, VPC CNI prefix delegation, worker nodes, and future dedicated Pod subnets.
 
 ### NAT Egress
 

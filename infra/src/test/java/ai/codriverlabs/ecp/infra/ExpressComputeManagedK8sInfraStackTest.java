@@ -52,6 +52,15 @@ class ExpressComputeManagedK8sInfraStackTest {
             template.hasParameter("K3sInstanceTypeX86", Map.of("Type", "String"));
             template.hasParameter("K3sDiskSizeGb", Map.of("Type", "Number"));
             template.hasParameter("K3sDataDiskSizeGb", Map.of("Type", "Number"));
+            template.hasParameter("VpcCidr", Map.of("Type", "String", "Default", "10.0.0.0/16"));
+            template.hasParameter("NatSubnetCidr", Map.of("Type", "String", "Default", "10.0.0.0/24"));
+            template.hasParameter("TenantPublicSubnetPoolCidr", Map.of("Type", "String", "Default", "10.0.64.0/19"));
+            template.hasParameter("TenantPrivateSubnetPoolCidr", Map.of("Type", "String", "Default", "10.0.16.0/19"));
+            template.hasParameter("TenantSubnetPrefix", Map.of("Type", "Number", "Default", 24));
+            template.hasParameter("EnableClientVpcPeering", Map.of("Type", "String", "Default", "false"));
+            template.hasParameter("ClientVpcId", Map.of("Type", "String", "Default", "disabled"));
+            template.hasParameter("ClientVpcCidr", Map.of("Type", "String", "Default", "0.0.0.0/32"));
+            template.hasParameter("ClientRouteTableId", Map.of("Type", "String", "Default", "disabled"));
         }
     }
 
@@ -60,9 +69,9 @@ class ExpressComputeManagedK8sInfraStackTest {
     class Networking {
 
         @Test
-        void createsVpcWithCorrectCidr() {
+        void createsVpcWithConfigurableCidr() {
             template.hasResourceProperties("AWS::EC2::VPC", Map.of(
-                    "CidrBlock", "10.0.0.0/16",
+                    "CidrBlock", Map.of("Ref", "VpcCidr"),
                     "EnableDnsHostnames", true,
                     "EnableDnsSupport", true
             ));
@@ -79,9 +88,9 @@ class ExpressComputeManagedK8sInfraStackTest {
         }
 
         @Test
-        void createsNatSubnetWithCorrectCidr() {
+        void createsNatSubnetWithConfigurableCidr() {
             template.hasResourceProperties("AWS::EC2::Subnet", Map.of(
-                    "CidrBlock", "10.0.0.0/24",
+                    "CidrBlock", Map.of("Ref", "NatSubnetCidr"),
                     "MapPublicIpOnLaunch", true
             ));
         }
@@ -117,6 +126,25 @@ class ExpressComputeManagedK8sInfraStackTest {
                     "DestinationCidrBlock", "0.0.0.0/0",
                     "GatewayId", Match.anyValue()
             ));
+        }
+
+        @Test
+        void createsConditionalClientVpcPeeringAndBidirectionalRoutes() {
+            var peerings = template.findResources("AWS::EC2::VPCPeeringConnection");
+            assertThat(peerings).hasSize(1);
+            @SuppressWarnings("unchecked")
+            var peering = (Map<String, Object>) peerings.values().iterator().next();
+            assertThat(peering.get("Condition")).isEqualTo("ClientVpcPeeringEnabled");
+
+            var routes = template.findResources("AWS::EC2::Route");
+            long peeringRoutes = routes.values().stream()
+                .map(r -> (Map<?, ?>) r)
+                .filter(r -> {
+                    var properties = (Map<?, ?>) r.get("Properties");
+                    return properties.containsKey("VpcPeeringConnectionId");
+                })
+                .count();
+            assertThat(peeringRoutes).isEqualTo(3);
         }
     }
 
@@ -336,9 +364,9 @@ class ExpressComputeManagedK8sInfraStackTest {
     class SsmParameters {
 
         @Test
-        void createsTenSsmParameters() {
-            // 4 EKS-D prefixed LT + 4 k3s LT + vpc-id + nat-gateway-enabled = 10
-            template.resourceCountIs("AWS::SSM::Parameter", 10);
+        void createsSixteenSsmParameters() {
+            // 4 EKS-D LTs + 4 k3s LTs + 8 network configuration values = 16
+            template.resourceCountIs("AWS::SSM::Parameter", 16);
         }
 
         @Test
