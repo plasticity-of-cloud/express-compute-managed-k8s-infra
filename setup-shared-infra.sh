@@ -47,6 +47,14 @@ if [[ "${ENABLE_CLIENT_VPC_PEERING}" == "true" ]]; then
     echo "ERROR: Could not discover default VPC and its main route table in ${REGION}" >&2
     exit 1
   fi
+  python3 - "${VPC_CIDR}" "${CLIENT_VPC_CIDR}" <<'PY'
+import ipaddress
+import sys
+cluster = ipaddress.ip_network(sys.argv[1], strict=False)
+client = ipaddress.ip_network(sys.argv[2], strict=False)
+if cluster.overlaps(client):
+    raise SystemExit(f"ERROR: Express Compute VPC CIDR {cluster} overlaps client VPC CIDR {client}")
+PY
   echo "    Client VPC: ${CLIENT_VPC_ID} (${CLIENT_VPC_CIDR})"
   echo "    Client main route table: ${CLIENT_ROUTE_TABLE_ID}"
 fi
