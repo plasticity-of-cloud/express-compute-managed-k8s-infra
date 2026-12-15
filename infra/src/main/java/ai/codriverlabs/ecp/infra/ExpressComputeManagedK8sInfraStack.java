@@ -70,21 +70,21 @@ public class ExpressComputeManagedK8sInfraStack extends Stack {
                 .type("Number").defaultValue(24)
                 .description("Prefix length allocated to each tenant public/private subnet")
                 .build();
-        CfnParameter pEnableClientVpcPeering = CfnParameter.Builder.create(this, "EnableClientVpcPeering")
+        CfnParameter pEnableAccessVpcPeering = CfnParameter.Builder.create(this, "EnableAccessVpcPeering")
                 .type("String").defaultValue("false").allowedValues(List.of("true", "false"))
-                .description("Create same-account/same-Region peering to the client/team VPC")
+                .description("Create same-account/same-Region peering to the Access VPC")
                 .build();
-        CfnParameter pClientVpcId = CfnParameter.Builder.create(this, "ClientVpcId")
+        CfnParameter pAccessVpcId = CfnParameter.Builder.create(this, "AccessVpcId")
                 .type("String").defaultValue("disabled")
-                .description("Client/team VPC ID; required when EnableClientVpcPeering=true")
+                .description("Access VPC ID; required when EnableAccessVpcPeering=true")
                 .build();
-        CfnParameter pClientVpcCidr = CfnParameter.Builder.create(this, "ClientVpcCidr")
+        CfnParameter pAccessVpcCidr = CfnParameter.Builder.create(this, "AccessVpcCidr")
                 .type("String").defaultValue("0.0.0.0/32")
-                .description("Client/team VPC CIDR; required when EnableClientVpcPeering=true")
+                .description("Access VPC CIDR; required when EnableAccessVpcPeering=true")
                 .build();
-        CfnParameter pClientRouteTableId = CfnParameter.Builder.create(this, "ClientRouteTableId")
+        CfnParameter pAccessVpcRouteTableId = CfnParameter.Builder.create(this, "AccessVpcRouteTableId")
                 .type("String").defaultValue("disabled")
-                .description("Client VPC route table that receives the route to the Express Compute VPC")
+                .description("Access VPC route table that receives the route to the Express Compute VPC")
                 .build();
 
         // k3s-Xpress parameters
@@ -111,8 +111,8 @@ public class ExpressComputeManagedK8sInfraStack extends Stack {
 
         CfnCondition condNat = CfnCondition.Builder.create(this, "NatEnabled")
                 .expression(Fn.conditionEquals(pEnableNatGateway.getValueAsString(), "true")).build();
-        CfnCondition condClientPeering = CfnCondition.Builder.create(this, "ClientVpcPeeringEnabled")
-                .expression(Fn.conditionEquals(pEnableClientVpcPeering.getValueAsString(), "true")).build();
+        CfnCondition condAccessVpcPeering = CfnCondition.Builder.create(this, "AccessVpcPeeringEnabled")
+                .expression(Fn.conditionEquals(pEnableAccessVpcPeering.getValueAsString(), "true")).build();
 
         String projectName        = pProjectName.getValueAsString();
         String instanceTypeArm64  = pInstanceTypeArm64.getValueAsString();
@@ -122,9 +122,9 @@ public class ExpressComputeManagedK8sInfraStack extends Stack {
 
         var networking = createNetworking(projectName, condNat,
                 pVpcCidr.getValueAsString(), pNatSubnetCidr.getValueAsString());
-        createClientVpcPeering(networking, condClientPeering,
-                pClientVpcId.getValueAsString(), pClientVpcCidr.getValueAsString(),
-                pClientRouteTableId.getValueAsString(), projectName);
+        createAccessVpcPeering(networking, condAccessVpcPeering,
+                pAccessVpcId.getValueAsString(), pAccessVpcCidr.getValueAsString(),
+                pAccessVpcRouteTableId.getValueAsString(), projectName);
         createFlowLogs(networking.vpcId(), projectName, region);
         createEcrPullThroughCache();
         createS3Endpoint(networking.vpcId(), networking.publicRtId(), networking.privateRtId(), region);
@@ -139,8 +139,8 @@ public class ExpressComputeManagedK8sInfraStack extends Stack {
                 pTenantPublicSubnetPoolCidr.getValueAsString(),
                 pTenantPrivateSubnetPoolCidr.getValueAsString(),
                 pTenantSubnetPrefix.getValueAsString(),
-                pEnableClientVpcPeering.getValueAsString(),
-                pClientVpcCidr.getValueAsString());
+                pEnableAccessVpcPeering.getValueAsString(),
+                pAccessVpcCidr.getValueAsString());
     }
 
     // ── Networking ────────────────────────────────────────────────────────────
@@ -283,49 +283,49 @@ public class ExpressComputeManagedK8sInfraStack extends Stack {
 
     /**
      * Creates an optional same-account, same-Region VPC peering connection.
-     * CloudFormation creates the return route in the supplied client VPC route
+     * CloudFormation creates the return route in the supplied Access VPC route
      * table, while the shared cluster VPC public/private route tables receive
-     * routes back to the client CIDR. The client route table is intentionally a
+     * routes back to the Access VPC CIDR. The Access VPC route table is intentionally a
      * deployment parameter: the stack must not guess which default-VPC subnet
      * table is used by workstations or VPC-attached Kiro sessions.
      */
-    private void createClientVpcPeering(Networking networking, CfnCondition enabled,
-                                        String clientVpcId, String clientVpcCidr,
-                                        String clientRouteTableId, String projectName) {
+    private void createAccessVpcPeering(Networking networking, CfnCondition enabled,
+                                        String accessVpcId, String accessVpcCidr,
+                                        String accessVpcRouteTableId, String projectName) {
         var peering = software.amazon.awscdk.services.ec2.CfnVPCPeeringConnection.Builder
-            .create(this, "ClientVpcPeering")
+            .create(this, "AccessVpcPeering")
             .vpcId(networking.vpcId())
-            .peerVpcId(clientVpcId)
+            .peerVpcId(accessVpcId)
             .tags(List.of(
-                tag("Name", projectName + "-client-vpc-peering"),
+                tag("Name", projectName + "-access-vpc-peering"),
                 tag("Project", projectName),
-                tag("Purpose", "team-and-kiro-cluster-api-access")))
+                tag("Purpose", "access-vpc-kubernetes-api-access")))
             .build();
         peering.getCfnOptions().setCondition(enabled);
 
         var publicRoute = software.amazon.awscdk.services.ec2.CfnRoute.Builder
-            .create(this, "PublicRouteToClientVpc")
+            .create(this, "PublicRouteToAccessVpc")
             .routeTableId(networking.publicRtId())
-            .destinationCidrBlock(clientVpcCidr)
+            .destinationCidrBlock(accessVpcCidr)
             .vpcPeeringConnectionId(peering.getRef())
             .build();
         publicRoute.getCfnOptions().setCondition(enabled);
 
         var privateRoute = software.amazon.awscdk.services.ec2.CfnRoute.Builder
-            .create(this, "PrivateRouteToClientVpc")
+            .create(this, "PrivateRouteToAccessVpc")
             .routeTableId(networking.privateRtId())
-            .destinationCidrBlock(clientVpcCidr)
+            .destinationCidrBlock(accessVpcCidr)
             .vpcPeeringConnectionId(peering.getRef())
             .build();
         privateRoute.getCfnOptions().setCondition(enabled);
 
-        var clientRoute = software.amazon.awscdk.services.ec2.CfnRoute.Builder
-            .create(this, "ClientRouteToExpressComputeVpc")
-            .routeTableId(clientRouteTableId)
+        var accessVpcRoute = software.amazon.awscdk.services.ec2.CfnRoute.Builder
+            .create(this, "AccessVpcRouteToExpressComputeVpc")
+            .routeTableId(accessVpcRouteTableId)
             .destinationCidrBlock(networking.vpcCidr())
             .vpcPeeringConnectionId(peering.getRef())
             .build();
-        clientRoute.getCfnOptions().setCondition(enabled);
+        accessVpcRoute.getCfnOptions().setCondition(enabled);
     }
 
     // ── ECR Pull-Through Cache ────────────────────────────────────────────────
@@ -555,8 +555,8 @@ public class ExpressComputeManagedK8sInfraStack extends Stack {
 
     private void createNetworkSsmParams(Networking networking, String enableNatGatewayValue,
                                         String publicSubnetPoolCidr, String privateSubnetPoolCidr,
-                                        String tenantSubnetPrefix, String enableClientVpcPeering,
-                                        String clientVpcCidr) {
+                                        String tenantSubnetPrefix, String enableAccessVpcPeering,
+                                        String accessVpcCidr) {
         StringParameter.Builder.create(this, "SsmVpcId")
                 .parameterName("/express-compute/infra/network/vpc-id")
                 .stringValue(networking.vpcId())
@@ -587,16 +587,16 @@ public class ExpressComputeManagedK8sInfraStack extends Stack {
                 .description("Prefix length for dynamically allocated tenant subnets")
                 .build();
 
-        StringParameter.Builder.create(this, "SsmClientVpcPeeringEnabled")
-                .parameterName("/express-compute/infra/network/client-vpc-peering-enabled")
-                .stringValue(enableClientVpcPeering)
-                .description("Whether same-account client VPC peering is enabled")
+        StringParameter.Builder.create(this, "SsmAccessVpcPeeringEnabled")
+                .parameterName("/express-compute/infra/network/access-vpc-peering-enabled")
+                .stringValue(enableAccessVpcPeering)
+                .description("Whether same-account Access VPC peering is enabled")
                 .build();
 
-        StringParameter.Builder.create(this, "SsmClientVpcCidr")
-                .parameterName("/express-compute/infra/network/client-vpc-cidr")
-                .stringValue(clientVpcCidr)
-                .description("CIDR of the optional peered client/team VPC; 0.0.0.0/32 when disabled")
+        StringParameter.Builder.create(this, "SsmAccessVpcCidr")
+                .parameterName("/express-compute/infra/network/access-vpc-cidr")
+                .stringValue(accessVpcCidr)
+                .description("CIDR of the optional peered Access VPC; 0.0.0.0/32 when disabled")
                 .build();
 
         StringParameter.Builder.create(this, "SsmNatGatewayEnabled")

@@ -57,10 +57,10 @@ class ExpressComputeManagedK8sInfraStackTest {
             template.hasParameter("TenantPublicSubnetPoolCidr", Map.of("Type", "String", "Default", "10.0.64.0/19"));
             template.hasParameter("TenantPrivateSubnetPoolCidr", Map.of("Type", "String", "Default", "10.0.16.0/19"));
             template.hasParameter("TenantSubnetPrefix", Map.of("Type", "Number", "Default", 24));
-            template.hasParameter("EnableClientVpcPeering", Map.of("Type", "String", "Default", "false"));
-            template.hasParameter("ClientVpcId", Map.of("Type", "String", "Default", "disabled"));
-            template.hasParameter("ClientVpcCidr", Map.of("Type", "String", "Default", "0.0.0.0/32"));
-            template.hasParameter("ClientRouteTableId", Map.of("Type", "String", "Default", "disabled"));
+            template.hasParameter("EnableAccessVpcPeering", Map.of("Type", "String", "Default", "false"));
+            template.hasParameter("AccessVpcId", Map.of("Type", "String", "Default", "disabled"));
+            template.hasParameter("AccessVpcCidr", Map.of("Type", "String", "Default", "0.0.0.0/32"));
+            template.hasParameter("AccessVpcRouteTableId", Map.of("Type", "String", "Default", "disabled"));
         }
     }
 
@@ -129,12 +129,12 @@ class ExpressComputeManagedK8sInfraStackTest {
         }
 
         @Test
-        void createsConditionalClientVpcPeeringAndBidirectionalRoutes() {
+        void createsConditionalAccessVpcPeeringAndBidirectionalRoutes() {
             var peerings = template.findResources("AWS::EC2::VPCPeeringConnection");
             assertThat(peerings).hasSize(1);
             @SuppressWarnings("unchecked")
             var peering = (Map<String, Object>) peerings.values().iterator().next();
-            assertThat(peering.get("Condition")).isEqualTo("ClientVpcPeeringEnabled");
+            assertThat(peering.get("Condition")).isEqualTo("AccessVpcPeeringEnabled");
 
             var routes = template.findResources("AWS::EC2::Route");
             long peeringRoutes = routes.values().stream()

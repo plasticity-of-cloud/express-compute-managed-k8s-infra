@@ -52,7 +52,10 @@ All options can be customized in two ways:
 | `TenantPrivateSubnetPoolCidr` | `10.0.16.0/19` | Parent pool for tenant private `/24` subnets |
 | `TenantPublicSubnetPoolCidr` | `10.0.64.0/19` | Parent pool for tenant public `/24` subnets |
 | `TenantSubnetPrefix` | `24` | Prefix allocated to each tenant public/private subnet |
-| `EnableClientVpcPeering` | `false` | Create same-account/same-Region peering to default/team VPC |
+| `EnableAccessVpcPeering` | `false` | Create same-account/same-Region peering to an explicit Access VPC. |
+| `AccessVpcId` | `disabled` | Dedicated workstation/CI/admin VPC ID. Required when peering is enabled. |
+| `AccessVpcCidr` | `0.0.0.0/32` | Dedicated Access VPC CIDR. Required when peering is enabled. |
+| `AccessVpcRouteTableId` | `disabled` | Access VPC route table that receives the Express Compute VPC route. Required when peering is enabled. |
 
 ### Overriding at Deploy Time
 
@@ -65,15 +68,23 @@ cdk deploy ExpressComputeManagedK8sInfraStack \
   --require-approval never
 ```
 
-Or use the convenience script. Its seventh argument enables discovery of the same-account default VPC and creation of VPC peering:
+Use the convenience script with peering disabled by default:
 
 ```bash
-# region project arm64 x86 disk NAT peering
+# region project arm64 x86 disk NAT access-vpc-peering
+./setup-shared-infra.sh us-east-1 express-compute-managed-k8s-infra \
+  c6g.xlarge m7i.large 20 false false
+```
+
+To enable private Kubernetes API access, explicitly supply a dedicated workstation/CI/admin Access VPC. The script never discovers or peers with the default VPC automatically:
+
+```bash
+ACCESS_VPC_ID=vpc-0123456789abcdef0 \
+ACCESS_VPC_CIDR=10.30.0.0/16 \
+ACCESS_VPC_ROUTE_TABLE_ID=rtb-0123456789abcdef0 \
 ./setup-shared-infra.sh us-east-1 express-compute-managed-k8s-infra \
   c6g.xlarge m7i.large 20 false true
 ```
-
-The script discovers the default VPC CIDR and main route table, then passes them to CloudFormation. Override cluster VPC and tenant pools through environment variables:
 
 ```bash
 VPC_CIDR=10.20.0.0/16 \
@@ -105,7 +116,7 @@ The tenant service allocates non-overlapping child subnets from these two publis
 1. Keep the public/private pools inside the configured VPC CIDR and ensure they do not overlap each other or the NAT subnet.
 2. The tenant service discovers existing VPC subnet CIDRs and selects the first free child prefix from each pool.
 3. Associate public child subnets with the managed public route table and private child subnets with the managed private route table.
-4. When client VPC peering is enabled, the managed stack adds return routes to both route tables.
+4. When Access VPC peering is enabled, the managed stack adds return routes to both cluster route tables. The access VPC route table receives only a route to the Express Compute VPC CIDR.
 5. Reserve adequate address capacity for retained k3s API ENIs, VPC CNI prefix delegation, worker nodes, and future dedicated Pod subnets.
 
 ### NAT Egress
@@ -117,7 +128,13 @@ The tenant service allocates non-overlapping child subnets from these two publis
 
 | Path | Value |
 |------|-------|
-| `/express-compute/infra/network/vpc-id` | VPC ID |
+| `/express-compute/infra/network/vpc-id` | Express Compute shared VPC ID |
+| `/express-compute/infra/network/vpc-cidr` | Express Compute shared VPC CIDR |
+| `/express-compute/infra/network/tenant-public-subnet-pool-cidr` | Tenant public-subnet allocation pool |
+| `/express-compute/infra/network/tenant-private-subnet-pool-cidr` | Tenant private-subnet allocation pool |
+| `/express-compute/infra/network/tenant-subnet-prefix` | Tenant child subnet prefix |
+| `/express-compute/infra/network/access-vpc-peering-enabled` | `true` or `false` |
+| `/express-compute/infra/network/access-vpc-cidr` | Peered Access VPC CIDR or `0.0.0.0/32` when disabled |
 | `/express-compute/infra/network/nat-gateway-enabled` | `true` or `false` |
 | `/express-compute/infra/launch-template/{eks-d\|k3s}/{arch}/{spot\|ondemand}` | Launch template ID |
 
