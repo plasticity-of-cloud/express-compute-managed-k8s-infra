@@ -90,7 +90,7 @@ public class ExpressComputeManagedK8sInfraStack extends Stack {
         // k3s-Xpress parameters
         CfnParameter pK3sInstanceTypeArm64 = CfnParameter.Builder.create(this, "K3sInstanceTypeArm64")
                 .type("String")
-                .defaultValue("c6g.large")
+                .defaultValue("t9g.medium")
                 .description("k3s-Xpress ARM64 instance type")
                 .build();
         CfnParameter pK3sInstanceTypeX86 = CfnParameter.Builder.create(this, "K3sInstanceTypeX86")
